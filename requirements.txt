@@ -1,7 +1,6 @@
-streamlit
 tensorflow
+streamlit
 pandas
 numpy
 matplotlib
-joblib
 scikit-learn
