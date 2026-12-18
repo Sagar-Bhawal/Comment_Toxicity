@@ -1,483 +1,213 @@
-import streamlit as st
-import pandas as pd
+import json
 import pickle
 import re
-import matplotlib.pyplot as plt
 
+import pandas as pd
+import streamlit as st
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing.sequence import pad_sequences
 
-
-# ============================================================
-# PAGE CONFIG
-# ============================================================
+MAX_LEN = 300       # must match the value used in training
+THRESHOLD = 0.5     # probability above this is labelled Toxic
 
 st.set_page_config(
     page_title="Comment Toxicity Detector",
     page_icon="💬",
-    layout="wide"
+    layout="wide",
 )
 
 
-# ============================================================
-# SIDEBAR
-# ============================================================
+# ---------- Load files ----------
 
-st.sidebar.title("📌 About")
-
-st.sidebar.info(
-    """
-    Comment Toxicity Detection System
-
-    Model: LSTM
-    Framework: TensorFlow
-    Deployment: Streamlit
-
-    Detects whether a comment is toxic or non-toxic.
-    """
-)
-
-
-# ============================================================
-# LOAD MODEL & TOKENIZER
-# ============================================================
-
-def load_model_and_tokenizer():
-
-    model = load_model("toxic_comment_lstm.h5")
-
-    with open("tokenizer.pkl", "rb") as f:
-        tokenizer = pickle.load(f)
-
+@st.cache_resource
+def load_files():
+    model = load_model("toxic_comment_lstm.h5", compile=False)
+    with open("tokenizer.pkl", "rb") as file:
+        tokenizer = pickle.load(file)
     return model, tokenizer
 
 
+def load_metrics():
+    try:
+        with open("metrics.json") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return None
+
+
 try:
-
-    model, tokenizer = load_model_and_tokenizer()
-
-except Exception as e:
-
-    st.error("❌ Model or tokenizer could not be loaded.")
-    st.error(f"Error: {e}")
+    model, tokenizer = load_files()
+except Exception as error:
+    st.error("Model or tokenizer could not be loaded.")
+    st.error(f"Error: {error}")
     st.stop()
 
 
-# IMPORTANT:
-# This must match the value used during model training.
-
-MAX_LEN = 300
-
-# Final classification threshold used by the trained project.
-THRESHOLD = 0.50
-
-
-# ============================================================
-# TEXT CLEANING
-# ============================================================
+# ---------- Text cleaning (same as the notebook) ----------
 
 def clean_text(text):
     text = str(text).lower()
-    text = re.sub(r"http\S+", "", text)
-    text = re.sub(r"[^a-zA-Z ]", "", text)
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
+    text = re.sub(r"http\S+|www\S+", "", text)
+    text = re.sub(r"[^a-zA-Z\s]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
 
 
-# ============================================================
-# PREDICTION FUNCTION
-# ============================================================
+# ---------- Prediction ----------
 
-def predict_toxicity(text):
-
-    cleaned_text = clean_text(text)
-
-    sequence = tokenizer.texts_to_sequences([cleaned_text])
-
+def predict_probabilities(texts):
+    cleaned = [clean_text(text) for text in texts]
+    sequences = tokenizer.texts_to_sequences(cleaned)
     padded = pad_sequences(
-        sequence,
-        maxlen=300,
-        padding="post",
-        truncating="post"
+        sequences, maxlen=MAX_LEN, padding="post", truncating="post"
     )
-
-    probability = model.predict(
-        padded,
-        verbose=0
-    )[0][0]
-
-    return float(probability)
+    return model.predict(padded, verbose=0).ravel()
 
 
-# ============================================================
-# TITLE
-# ============================================================
+def get_label(probability):
+    if probability >= THRESHOLD:
+        return "Toxic"
+    return "Non-Toxic"
+
+
+# ---------- Sidebar ----------
+
+st.sidebar.title("About")
+st.sidebar.info(
+    "Comment Toxicity Detection\n\n"
+    "Model: LSTM (TensorFlow / Keras)\n\n"
+    "Deployment: Streamlit\n\n"
+    "Classifies a comment as toxic or non-toxic."
+)
+
+# ---------- Title ----------
 
 st.title("💬 Comment Toxicity Detector")
-
 st.write(
-    """
-    Enter a comment below and the trained LSTM model will
-    predict whether it is toxic or non-toxic.
-    """
+    "Enter a comment and the trained LSTM model will predict "
+    "whether it is toxic or non-toxic."
 )
 
+# ---------- Single comment ----------
 
-# ============================================================
-# SINGLE COMMENT PREDICTION
-# ============================================================
-
-st.subheader("🔍 Single Comment Prediction")
+st.subheader("Single Comment Prediction")
 
 comment = st.text_area(
-    "Enter Comment",
-    placeholder="Example: Thank you for helping me!"
+    "Enter comment",
+    placeholder="Example: Thank you for helping me!",
 )
-
 
 if st.button("Predict"):
-
     if comment.strip() == "":
-
-        st.warning("⚠️ Please enter a comment.")
-
+        st.warning("Please enter a comment.")
     else:
-
-        probability = predict_toxicity(comment)
-
+        probability = float(predict_probabilities([comment])[0])
         score = probability * 100
 
-        # Classification
-        if probability >= THRESHOLD:
-
-            st.error("⚠️ Toxic Comment")
-            prediction = "Toxic"
-
+        if get_label(probability) == "Toxic":
+            st.error("Toxic comment")
         else:
+            st.success("Non-toxic comment")
 
-            st.success("✅ Non-Toxic Comment")
-            prediction = "Non-Toxic"
+        st.metric("Toxicity score", f"{score:.2f}%")
 
-
-        # Toxicity score
-        st.metric(
-            "Toxicity Score",
-            f"{score:.2f}%"
-        )
-
-
-        # Score interpretation
         if score <= 30:
-
-            st.success("🟢 Low Toxicity")
-
+            st.success("Low toxicity")
         elif score <= 60:
-
-            st.warning("🟡 Moderate Toxicity")
-
+            st.warning("Moderate toxicity")
         else:
+            st.error("High toxicity")
 
-            st.error("🔴 High Toxicity")
+# ---------- Bulk CSV ----------
 
+st.subheader("Bulk Prediction")
+st.caption("Upload a CSV file with a 'comment_text' column.")
 
-# ============================================================
-# BULK CSV PREDICTION
-# ============================================================
-
-st.subheader("📂 Bulk Prediction")
-
-uploaded_file = st.file_uploader(
-    "Upload CSV File",
-    type=["csv"]
-)
-
+uploaded_file = st.file_uploader("Upload CSV file", type=["csv"])
 
 if uploaded_file is not None:
-
     try:
+        data = pd.read_csv(uploaded_file)
 
-        df = pd.read_csv(uploaded_file)
-
-        if "comment_text" not in df.columns:
-
-            st.error(
-                "❌ CSV must contain a 'comment_text' column."
-            )
-
+        if "comment_text" not in data.columns:
+            st.error("CSV must contain a 'comment_text' column.")
         else:
+            with st.spinner("Generating predictions..."):
+                texts = data["comment_text"].astype(str).tolist()
+                probabilities = predict_probabilities(texts)
 
-            with st.spinner(
-                "Generating predictions..."
-            ):
+            data["Toxicity_Score"] = (probabilities * 100).round(2)
+            data["Prediction"] = [get_label(p) for p in probabilities]
 
-                probabilities = []
+            st.success("Prediction completed.")
+            st.dataframe(data, use_container_width=True)
 
-                predictions = []
-
-                for text in df["comment_text"]:
-
-                    probability = predict_toxicity(
-                        str(text)
-                    )
-
-                    probabilities.append(
-                        round(probability * 100, 2)
-                    )
-
-                    if probability >= THRESHOLD:
-
-                        predictions.append("Toxic")
-
-                    else:
-
-                        predictions.append("Non-Toxic")
-
-
-                df["Toxicity_Score"] = probabilities
-
-                df["Prediction"] = predictions
-
-
-            st.success(
-                "✅ Prediction Completed!"
-            )
-
-
-            # Display results
-            st.dataframe(
-                df,
-                use_container_width=True
-            )
-
-
-            # Download results
-            csv = df.to_csv(
-                index=False
-            ).encode("utf-8")
-
-
+            csv = data.to_csv(index=False).encode("utf-8")
             st.download_button(
-                label="⬇️ Download Results",
+                label="Download results",
                 data=csv,
                 file_name="toxicity_predictions.csv",
-                mime="text/csv"
+                mime="text/csv",
             )
+    except Exception as error:
+        st.error(f"Error processing CSV: {error}")
 
+# ---------- Model performance ----------
 
-    except Exception as e:
+st.subheader("Model Performance")
 
-        st.error(
-            f"❌ Error processing CSV: {e}"
-        )
+metrics = load_metrics()
 
+if metrics is None:
+    st.warning("metrics.json not found, so performance is not shown.")
+else:
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("Test accuracy", f"{metrics['test_accuracy']:.1%}")
+    col2.metric("Toxic precision", f"{metrics['toxic_precision']:.1%}")
+    col3.metric("Toxic recall", f"{metrics['toxic_recall']:.1%}")
+    col4.metric("Toxic F1-score", f"{metrics['toxic_f1']:.1%}")
+    st.caption("Measured on the held-out test set (20% of the data).")
 
-# ============================================================
-# MODEL PERFORMANCE
-# ============================================================
+    # ---------- Dataset insights ----------
 
-st.subheader("📊 Model Performance")
+    st.subheader("Dataset Insights")
 
-col1, col2, col3, col4 = st.columns(4)
-
-
-col1.metric(
-    "Test Accuracy",
-    "91.25%"
-)
-
-col2.metric(
-    "Toxic Precision",
-    "55%"
-)
-
-col3.metric(
-    "Toxic Recall",
-    "47%"
-)
-
-col4.metric(
-    "Toxic F1-Score",
-    "51%"
-)
-
-
-st.caption(
-    "Performance measured on the unseen test dataset."
-)
-
-
-# ============================================================
-# DATASET INSIGHTS
-# ============================================================
-
-try:
-
-    dataset = pd.read_csv(
-        "train.csv"
-    )
-
-
-    st.subheader(
-        "📈 Dataset Insights"
-    )
-
-
-    total_comments = len(dataset)
-
-    toxic_comments = int(
-        dataset["toxic"].sum()
-    )
-
-    non_toxic_comments = (
-        total_comments - toxic_comments
-    )
-
+    total = metrics["total_comments"]
+    toxic = metrics["toxic_comments"]
+    non_toxic = total - toxic
 
     c1, c2, c3 = st.columns(3)
+    c1.metric("Total comments", f"{total:,}")
+    c2.metric("Toxic comments", f"{toxic:,}")
+    c3.metric("Non-toxic comments", f"{non_toxic:,}")
 
-
-    c1.metric(
-        "Total Comments",
-        f"{total_comments:,}"
+    chart_data = pd.DataFrame(
+        {"Comments": [non_toxic, toxic]},
+        index=["Non-Toxic", "Toxic"],
     )
+    st.bar_chart(chart_data)
 
-    c2.metric(
-        "Toxic Comments",
-        f"{toxic_comments:,}"
-    )
+# ---------- Sample test cases ----------
 
-    c3.metric(
-        "Non-Toxic Comments",
-        f"{non_toxic_comments:,}"
-    )
-
-
-    # --------------------------------------------------------
-    # Class Distribution
-    # --------------------------------------------------------
-
-    st.subheader(
-        "📊 Toxic vs Non-Toxic Distribution"
-    )
-
-
-    fig, ax = plt.subplots(
-        figsize=(7, 4)
-    )
-
-
-    dataset["toxic"].value_counts().sort_index().plot(
-        kind="bar",
-        ax=ax
-    )
-
-
-    ax.set_title(
-        "Toxic vs Non-Toxic Comments"
-    )
-
-    ax.set_xlabel(
-        "Class"
-    )
-
-    ax.set_ylabel(
-        "Number of Comments"
-    )
-
-
-    ax.set_xticklabels(
-        ["Non-Toxic", "Toxic"],
-        rotation=0
-    )
-
-
-    st.pyplot(fig)
-
-
-    plt.close(fig)
-
-
-except Exception:
-
-    st.warning(
-        "⚠️ train.csv not found. "
-        "Dataset insights are unavailable."
-    )
-
-
-# ============================================================
-# SAMPLE TEST CASES
-# ============================================================
-
-st.subheader(
-    "🧪 Sample Test Cases"
-)
-
+st.subheader("Sample Test Cases")
 
 sample_comments = [
-
     "Thank you for helping me",
-
     "You are an idiot",
-
     "Have a nice day",
-
-    "Nobody likes you"
-
+    "Nobody likes you",
 ]
 
+sample_probabilities = predict_probabilities(sample_comments)
 
-for sample in sample_comments:
-
-    probability = predict_toxicity(
-        sample
-    )
-
-    score = probability * 100
-
-
-    if probability >= THRESHOLD:
-
-        label = "Toxic"
-
-    else:
-
-        label = "Non-Toxic"
-
-
-    st.write(
-        f"**Comment:** {sample}"
-    )
-
-
+for sample, probability in zip(sample_comments, sample_probabilities):
+    label = get_label(probability)
+    st.write(f"**Comment:** {sample}")
     if label == "Toxic":
-
-        st.error(
-            f"Prediction: ⚠️ {label}"
-        )
-
+        st.error(f"Prediction: {label}")
     else:
-
-        st.success(
-            f"Prediction: ✅ {label}"
-        )
-
-
-    st.write(
-        f"Toxicity Score: {score:.2f}%"
-    )
-
-
+        st.success(f"Prediction: {label}")
+    st.write(f"Toxicity score: {probability * 100:.2f}%")
     st.write("---")
 
-
-# ============================================================
-# FOOTER
-# ============================================================
-
-st.markdown("---")
-
-st.caption(
-    "Deep Learning for Comment Toxicity Detection "
-    "using LSTM and Streamlit"
-)
+st.caption("Comment toxicity detection using LSTM and Streamlit")

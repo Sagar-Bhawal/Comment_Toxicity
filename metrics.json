@@ -1,0 +1,8 @@
+{
+  "test_accuracy": 0.961,
+  "toxic_precision": 0.87,
+  "toxic_recall": 0.6979,
+  "toxic_f1": 0.7745,
+  "total_comments": 159547,
+  "toxic_comments": 15294
+}

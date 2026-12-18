@@ -1,0 +1,16 @@
+# Dataset (download from Kaggle, see README)
+train.csv
+test.csv
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS files
+.DS_Store
+Thumbs.db
